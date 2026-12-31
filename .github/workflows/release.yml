@@ -1,5 +1,8 @@
 name: Release
 
+# Builds the headless desktop server (desktop/) for every supported platform
+# and attaches the archives to a GitHub Release when a version tag is pushed.
+
 on:
   push:
     tags:
@@ -13,18 +16,16 @@ jobs:
       - uses: actions/checkout@v4
 
       - uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: latest
 
       - name: Install and build frontend
-        working-directory: frontend
-        run: bun install && bun run build
+        working-directory: desktop/frontend
+        run: bun install --frozen-lockfile && bun run build
 
       - name: Upload frontend dist
         uses: actions/upload-artifact@v4
         with:
           name: frontend-dist
-          path: frontend/dist
+          path: desktop/frontend/dist
 
   # ── Step 2: Cross-compile and package for each target platform ───────────────
   build:
@@ -58,6 +59,10 @@ jobs:
             os_name: windows
             ext: .exe
 
+    defaults:
+      run:
+        working-directory: desktop
+
     steps:
       - uses: actions/checkout@v4
 
@@ -65,31 +70,31 @@ jobs:
         uses: actions/download-artifact@v4
         with:
           name: frontend-dist
-          path: frontend/dist
+          path: desktop/frontend/dist
 
       - uses: actions/setup-go@v5
         with:
-          go-version-file: go.mod
-          cache: true
+          go-version-file: desktop/go.mod
+          cache-dependency-path: desktop/go.sum
 
       - name: Build binary
         env:
           GOOS: ${{ matrix.goos }}
           GOARCH: ${{ matrix.goarch }}
           CGO_ENABLED: 0
-        run: go build -ldflags="-s -w" -o tscm-change-detection${{ matrix.ext }} .
+        run: go build -trimpath -ldflags="-s -w" -o pixelsentinel${{ matrix.ext }} .
 
       - name: Package into tar.gz
         run: |
-          chmod +x tscm-change-detection${{ matrix.ext }}
-          tar -czf tscm-change-detection_${{ github.ref_name }}_${{ matrix.os_name }}_${{ matrix.goarch }}.tar.gz \
-            tscm-change-detection${{ matrix.ext }}
+          chmod +x pixelsentinel${{ matrix.ext }}
+          tar -czf pixelsentinel_${{ github.ref_name }}_${{ matrix.os_name }}_${{ matrix.goarch }}.tar.gz \
+            pixelsentinel${{ matrix.ext }}
 
       - name: Upload tarball
         uses: actions/upload-artifact@v4
         with:
-          name: tscm-change-detection_${{ github.ref_name }}_${{ matrix.os_name }}_${{ matrix.goarch }}
-          path: tscm-change-detection_${{ github.ref_name }}_${{ matrix.os_name }}_${{ matrix.goarch }}.tar.gz
+          name: pixelsentinel_${{ github.ref_name }}_${{ matrix.os_name }}_${{ matrix.goarch }}
+          path: desktop/pixelsentinel_${{ github.ref_name }}_${{ matrix.os_name }}_${{ matrix.goarch }}.tar.gz
 
   # ── Step 3: Create GitHub Release and attach all tarballs ────────────────────
   release:
@@ -101,7 +106,7 @@ jobs:
       - name: Download all tarballs
         uses: actions/download-artifact@v4
         with:
-          pattern: tscm-change-detection_*
+          pattern: pixelsentinel_*
           merge-multiple: true
           path: release
 
