@@ -1,5 +1,16 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <!-- libs/tscmlib.aar was produced by `gomobile bind -androidapi 35`, so
+         its manifest declares minSdkVersion 35 and the manifest merger
+         refuses to combine it with this app's minSdk of 26. The native
+         library itself needs nothing newer than that: it imports only
+         long-standing libc / liblog / libandroid symbols and uses neither
+         RELR relocations nor ELF TLS (checked with readelf). The clean fix
+         is to rebuild the AAR with `-androidapi 26`; until then this tells
+         the merger to accept it. Remove it once the AAR is rebuilt. -->
+    <uses-sdk tools:overrideLibrary="go.tscmlib.gojni" />
 
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
