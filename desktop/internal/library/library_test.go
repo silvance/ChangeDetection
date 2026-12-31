@@ -1,6 +1,7 @@
 package library
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -114,5 +115,142 @@ func TestAddScanRejectsDuplicateID(t *testing.T) {
 	})
 	if err == nil {
 		t.Fatal("expected duplicate-id AddScan to fail, got nil")
+	}
+}
+
+func TestValidID(t *testing.T) {
+	good := []string{
+		"3f2b1c9e-8a51-4c57-9b1e-0d6f0a2f7e11", // what CreateCase generates
+		"scan_001", "A", "v1.2",
+	}
+	bad := []string{
+		"", ".", "..", "...", ".staging-x", ".hidden",
+		"a/b", `a\b`, "../x", "a b", "a\x00b", "é",
+		strings.Repeat("a", maxIDLen+1),
+	}
+	for _, id := range good {
+		if !ValidID(id) {
+			t.Errorf("ValidID(%q) = false, want true", id)
+		}
+	}
+	for _, id := range bad {
+		if ValidID(id) {
+			t.Errorf("ValidID(%q) = true, want false", id)
+		}
+	}
+}
+
+// Case and scan IDs become directory names and reach the library straight
+// from URL path parameters. A ".." there used to resolve to the data
+// directory itself: DELETE /api/v1/cases/.. removed the whole library.
+func TestTraversalIDsNeverReachTheFilesystem(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, "data")
+	canary := filepath.Join(root, "canary.txt")
+	if err := os.WriteFile(canary, []byte("still here"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	lib, err := Open(dir)
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	cs, err := lib.CreateCase("Keep me", "")
+	if err != nil {
+		t.Fatalf("CreateCase: %v", err)
+	}
+	files := ScanInputFiles{BeforeJPG: []byte("b"), AfterJPG: []byte("a")}
+	scan, err := lib.AddScan(cs.ID, Scan{}, files)
+	if err != nil {
+		t.Fatalf("AddScan: %v", err)
+	}
+
+	for _, id := range []string{"..", ".", "../..", "x/../..", ""} {
+		if err := lib.DeleteCase(id); !errors.Is(err, ErrInvalidID) {
+			t.Errorf("DeleteCase(%q) = %v, want ErrInvalidID", id, err)
+		}
+		if _, err := lib.GetCase(id); !errors.Is(err, ErrInvalidID) {
+			t.Errorf("GetCase(%q) = %v, want ErrInvalidID", id, err)
+		}
+		if _, err := lib.ListScans(id); !errors.Is(err, ErrInvalidID) {
+			t.Errorf("ListScans(%q) = %v, want ErrInvalidID", id, err)
+		}
+		if _, err := lib.Ledger(id); !errors.Is(err, ErrInvalidID) {
+			t.Errorf("Ledger(%q) = %v, want ErrInvalidID", id, err)
+		}
+		if err := lib.DeleteScan(cs.ID, id); !errors.Is(err, ErrInvalidID) {
+			t.Errorf("DeleteScan(case, %q) = %v, want ErrInvalidID", id, err)
+		}
+		if _, err := lib.GetScan(id, scan.ID); !errors.Is(err, ErrInvalidID) {
+			t.Errorf("GetScan(%q, scan) = %v, want ErrInvalidID", id, err)
+		}
+		if _, err := lib.ScanFilePath(cs.ID, scan.ID, id); !errors.Is(err, ErrInvalidID) {
+			t.Errorf("ScanFilePath(.., %q) = %v, want ErrInvalidID", id, err)
+		}
+	}
+
+	// A producer-chosen scan ID comes out of an untrusted manifest.
+	for _, id := range []string{"..", "../../escaped", ".staging-fake", "a/b"} {
+		if _, err := lib.AddScan(cs.ID, Scan{ID: id}, files); !errors.Is(err, ErrInvalidID) {
+			t.Errorf("AddScan(ID=%q) = %v, want ErrInvalidID", id, err)
+		}
+	}
+
+	if _, err := os.Stat(canary); err != nil {
+		t.Errorf("file outside the library was touched: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "config.json")); err != nil {
+		t.Errorf("library config was removed: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(root, "escaped")); err == nil {
+		t.Errorf("a scan was written outside the case")
+	}
+	if got, err := lib.GetCase(cs.ID); err != nil || got.Name != "Keep me" {
+		t.Errorf("existing case damaged: %+v, %v", got, err)
+	}
+}
+
+// Missing things are ErrNotFound, not a raw *PathError: the HTTP layer
+// turns the former into a 404 and must never relay the latter, which
+// spells out the absolute data-directory path.
+func TestMissingCaseAndScanAreErrNotFound(t *testing.T) {
+	dir := t.TempDir()
+	lib, err := Open(dir)
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	cs, err := lib.CreateCase("c", "")
+	if err != nil {
+		t.Fatalf("CreateCase: %v", err)
+	}
+	const missing = "00000000-0000-0000-0000-000000000000"
+
+	_, err = lib.GetCase(missing)
+	wantNotFound(t, "GetCase", err, dir)
+	_, err = lib.ListScans(missing)
+	wantNotFound(t, "ListScans", err, dir)
+	_, err = lib.Ledger(missing)
+	wantNotFound(t, "Ledger", err, dir)
+	_, err = lib.GetScan(cs.ID, missing)
+	wantNotFound(t, "GetScan", err, dir)
+	_, err = lib.ScanFilePath(cs.ID, missing, "before.jpg")
+	wantNotFound(t, "ScanFilePath", err, dir)
+	_, err = lib.AddScan(missing, Scan{}, ScanInputFiles{BeforeJPG: []byte("b"), AfterJPG: []byte("a")})
+	wantNotFound(t, "AddScan", err, dir)
+
+	// An existing but empty case lists as empty, not as an error or nil.
+	scans, err := lib.ListScans(cs.ID)
+	if err != nil || scans == nil || len(scans) != 0 {
+		t.Errorf("ListScans(empty case) = %#v, %v; want empty non-nil slice", scans, err)
+	}
+}
+
+func wantNotFound(t *testing.T, what string, err error, dataDir string) {
+	t.Helper()
+	if !errors.Is(err, ErrNotFound) {
+		t.Errorf("%s: err = %v, want ErrNotFound", what, err)
+		return
+	}
+	if strings.Contains(err.Error(), dataDir) {
+		t.Errorf("%s: error leaks the data dir: %v", what, err)
 	}
 }

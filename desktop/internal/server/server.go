@@ -6,12 +6,15 @@ package server
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io/fs"
 	"net"
 	"net/http"
 	"os"
+	"os/signal"
 	"path/filepath"
+	"syscall"
 	"time"
 
 	"github.com/gin-contrib/cors"
@@ -44,6 +47,9 @@ type Server struct {
 	httpSrv *http.Server
 	lib     *library.Library
 	addr    string
+	// serveErr receives the error Serve returned, once, unless it was the
+	// ordinary http.ErrServerClosed that follows Shutdown.
+	serveErr chan error
 }
 
 // Addr returns the actual listening address (useful when Cfg.Addr was ":0").
@@ -77,12 +83,16 @@ func Start(cfg Config) (*Server, error) {
 
 	r.Use(cors.New(cors.Config{
 		AllowOrigins: []string{"http://localhost:3000"},
-		AllowMethods: []string{"GET", "POST", "DELETE", "OPTIONS"},
+		AllowMethods: []string{"GET", "POST", "PATCH", "DELETE", "OPTIONS"},
 		AllowHeaders: []string{"Content-Type", "Authorization", "X-PixelSentinel-Token"},
 	}))
 
-	// Legacy single-shot API kept for the bundled UI.
-	apiGroup := r.Group("/api")
+	// Legacy single-shot API kept for the bundled UI (Quick Analysis). It
+	// holds the operator's working images in memory, so it sits behind the
+	// same gate as /api/v1: free for the local UI, pairing token for anyone
+	// else on the network.
+	requireAuth := v1.RequirePairingToken(lib)
+	apiGroup := r.Group("/api", requireAuth)
 	apiGroup.POST("/upload/before", api.HandleUploadBefore)
 	apiGroup.POST("/upload/after", api.HandleUploadAfter)
 	apiGroup.POST("/analyze", api.HandleAnalyze)
@@ -131,12 +141,25 @@ func Start(cfg Config) (*Server, error) {
 		return nil, fmt.Errorf("listen on %q: %w", cfg.Addr, err)
 	}
 
-	srv := &http.Server{Handler: r}
+	srv := &http.Server{
+		Handler: r,
+		// Bound how long a client may dribble request headers. Body and
+		// write timeouts stay unset on purpose: pack uploads and full-size
+		// image responses can legitimately take a while on a slow link.
+		ReadHeaderTimeout: 10 * time.Second,
+	}
 
-	s := &Server{httpSrv: srv, lib: lib, addr: ln.Addr().String()}
+	s := &Server{
+		httpSrv:  srv,
+		lib:      lib,
+		addr:     ln.Addr().String(),
+		serveErr: make(chan error, 1),
+	}
 
 	go func() {
-		_ = srv.Serve(ln)
+		if err := srv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			s.serveErr <- err
+		}
 	}()
 	return s, nil
 }
@@ -151,12 +174,43 @@ func Run(cfg Config) error {
 
 	fmt.Printf("%s %s\n", cfg.AppName, cfg.AppVersion)
 	fmt.Printf("library: %s\n", cfg.DataDir)
-	fmt.Printf("listening on http://%s\n", s.Addr())
+	fmt.Printf("listening on http://%s\n", displayAddr(s.Addr()))
 	fmt.Printf("pairing token: %s\n", s.PairingToken())
 
-	// Block forever — the gin server runs in a goroutine inside Start.
-	// The CLI exits via OS signal; for tests, callers use Shutdown.
-	select {}
+	// The gin server runs in a goroutine inside Start. Block until it
+	// fails or the process is asked to stop, then let in-flight requests
+	// (a pack import mid-write, say) finish before exiting.
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	select {
+	case err := <-s.serveErr:
+		return fmt.Errorf("serve: %w", err)
+	case <-ctx.Done():
+	}
+	stop() // a second signal kills the process the default way
+
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := s.Shutdown(shutdownCtx); err != nil {
+		return fmt.Errorf("shutdown: %w", err)
+	}
+	return nil
+}
+
+// displayAddr turns a bound address into one a person (or the native
+// shell, which parses this line) can open. A wildcard bind such as
+// "[::]:7421" is reachable on every interface but is not itself a usable
+// URL host, so it is shown as localhost.
+func displayAddr(addr string) string {
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		return addr
+	}
+	if ip := net.ParseIP(host); host == "" || (ip != nil && ip.IsUnspecified()) {
+		return net.JoinHostPort("localhost", port)
+	}
+	return addr
 }
 
 // DefaultDataDir returns a sensible per-user library directory.

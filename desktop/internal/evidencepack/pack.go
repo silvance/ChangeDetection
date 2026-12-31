@@ -33,8 +33,8 @@ type Manifest struct {
 	Version    int        `json:"version"`
 	ScanID     string     `json:"scanId,omitempty"`
 	Label      string     `json:"label"`
-	CapturedAt string     `json:"capturedAt"`           // RFC3339 in UTC
-	Source     string     `json:"source,omitempty"`     // "phone:android" etc.
+	CapturedAt string     `json:"capturedAt"`       // RFC3339 in UTC
+	Source     string     `json:"source,omitempty"` // "phone:android" etc.
 	Stats      Stats      `json:"stats"`
 	Params     Params     `json:"params"`
 	Warp       *Warp      `json:"warp,omitempty"`
@@ -119,6 +119,10 @@ type Pack struct {
 // 50MB+ packs are real; anything past this is almost certainly malicious.
 const MaxSize = 200 * 1024 * 1024
 
+// maxEntries caps how many zip entries a pack may carry. The format defines
+// four; the slack leaves room for a future optional file or two.
+const maxEntries = 16
+
 // Read parses an Evidence Pack from a zip-encoded byte slice.
 func Read(zipBytes []byte) (*Pack, error) {
 	if len(zipBytes) == 0 {
@@ -132,21 +136,41 @@ func Read(zipBytes []byte) (*Pack, error) {
 		return nil, fmt.Errorf("not a valid zip: %w", err)
 	}
 
+	// A pack is at most four files. Anything with a long tail of entries is
+	// not something the phone produced, and reading every entry would let a
+	// small zip expand to MaxSize bytes per entry in memory.
+	if len(zr.File) > maxEntries {
+		return nil, fmt.Errorf("pack has %d entries (max %d)", len(zr.File), maxEntries)
+	}
+
 	files := map[string][]byte{}
+	var total int64
 	for _, f := range zr.File {
 		// Reject path traversal: an evidence pack is flat by design.
 		if f.Name != cleanName(f.Name) {
 			return nil, fmt.Errorf("rejected suspicious entry %q", f.Name)
 		}
+		// Two entries with one name make "the bytes the manifest describes"
+		// ambiguous — different zip readers would pick different ones.
+		if _, dup := files[f.Name]; dup {
+			return nil, fmt.Errorf("duplicate entry %q", f.Name)
+		}
 		rc, err := f.Open()
 		if err != nil {
 			return nil, fmt.Errorf("open %q: %w", f.Name, err)
 		}
-		b, err := io.ReadAll(io.LimitReader(rc, MaxSize))
+		// MaxSize bounds the pack's total decompressed size, not just each
+		// entry, so a zip bomb can't multiply it by the entry count.
+		remaining := int64(MaxSize) - total
+		b, err := io.ReadAll(io.LimitReader(rc, remaining+1))
 		rc.Close()
 		if err != nil {
 			return nil, fmt.Errorf("read %q: %w", f.Name, err)
 		}
+		if int64(len(b)) > remaining {
+			return nil, fmt.Errorf("pack expands past %d bytes", MaxSize)
+		}
+		total += int64(len(b))
 		files[f.Name] = b
 	}
 
