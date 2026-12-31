@@ -1,34 +1,32 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- BottomNavigationView takes at most five items; a sixth makes it throw while
+     the activity is inflating. History, Diagnostics and Settings live behind
+     "More". -->
 <menu xmlns:android="http://schemas.android.com/apk/res/android">
 
     <item
         android:id="@+id/captureFragment"
         android:icon="@android:drawable/ic_menu_camera"
-        android:title="Capture" />
+        android:title="@string/nav_capture" />
 
     <item
         android:id="@+id/comparisonFragment"
         android:icon="@android:drawable/ic_menu_slideshow"
-        android:title="Compare" />
+        android:title="@string/nav_compare" />
 
     <item
         android:id="@+id/analysisFragment"
         android:icon="@android:drawable/ic_menu_zoom"
-        android:title="Analysis" />
+        android:title="@string/nav_analysis" />
 
     <item
-        android:id="@+id/alternateAnalysisFragment"
-        android:icon="@android:drawable/ic_menu_info_details"
-        android:title="Diagnostic" />
+        android:id="@+id/sealsFragment"
+        android:icon="@android:drawable/ic_lock_idle_lock"
+        android:title="@string/nav_seals" />
 
     <item
-        android:id="@+id/historyFragment"
-        android:icon="@android:drawable/ic_menu_recent_history"
-        android:title="History" />
-
-    <item
-        android:id="@+id/settingsFragment"
-        android:icon="@android:drawable/ic_menu_preferences"
-        android:title="Settings" />
+        android:id="@+id/moreFragment"
+        android:icon="@android:drawable/ic_menu_more"
+        android:title="@string/nav_more" />
 
 </menu>

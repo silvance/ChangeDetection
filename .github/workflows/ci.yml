@@ -42,7 +42,7 @@ jobs:
           go build ./...
 
   android:
-    name: Android (debug build)
+    name: Android (tests + debug build)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -55,5 +55,5 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@v4
 
-      - name: Assemble
-        run: ./gradlew --no-daemon assembleDebug
+      - name: Test and assemble
+        run: ./gradlew --no-daemon testDebugUnitTest assembleDebug

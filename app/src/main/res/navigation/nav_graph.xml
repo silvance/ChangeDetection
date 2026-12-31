@@ -35,4 +35,22 @@
         android:name="com.tscm.changedetection.ui.settings.SettingsFragment"
         android:label="Settings" />
 
+    <!-- Tamper seals: the list, and the camera/result screen used both to
+         make a seal and to check one. -->
+    <fragment
+        android:id="@+id/sealsFragment"
+        android:name="com.tscm.changedetection.ui.seal.SealsFragment"
+        android:label="Seals" />
+
+    <fragment
+        android:id="@+id/sealCheckFragment"
+        android:name="com.tscm.changedetection.ui.seal.SealCheckFragment"
+        android:label="Seal" />
+
+    <!-- Everything that does not fit in a five-item bottom bar. -->
+    <fragment
+        android:id="@+id/moreFragment"
+        android:name="com.tscm.changedetection.ui.more.MoreFragment"
+        android:label="More" />
+
 </navigation>

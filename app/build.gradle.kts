@@ -44,6 +44,13 @@ android {
     buildFeatures {
         viewBinding = true
     }
+
+    // Robolectric tests inflate the real layouts and read the real manifest.
+    testOptions {
+        unitTests {
+            isIncludeAndroidResources = true
+        }
+    }
 }
 
 dependencies {
@@ -73,4 +80,8 @@ dependencies {
     implementation(libs.androidx.room.runtime)
     implementation(libs.androidx.room.ktx)
     ksp(libs.androidx.room.compiler)
+
+    // Unit tests (JVM, no device)
+    testImplementation(libs.junit)
+    testImplementation(libs.robolectric)
 }

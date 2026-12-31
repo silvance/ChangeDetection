@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <!-- Same override as the app manifest (see the note there): the unit-test
+         manifest is merged separately and needs it repeated. -->
+    <uses-sdk tools:overrideLibrary="go.tscmlib.gojni" />
+
+</manifest>
