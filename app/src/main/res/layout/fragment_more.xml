@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout
+    xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@color/black"
+    android:orientation="vertical"
+    android:padding="16dp">
+
+    <TextView
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginBottom="16dp"
+        android:text="@string/header_more"
+        android:textColor="@color/tscm_primary"
+        android:textStyle="bold"
+        android:letterSpacing="0.2"
+        android:textSize="14sp" />
+
+    <com.google.android.material.button.MaterialButton
+        android:id="@+id/btn_more_history"
+        style="@style/Widget.Tscm.Button.Outlined"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginBottom="8dp"
+        android:text="@string/btn_more_history" />
+
+    <com.google.android.material.button.MaterialButton
+        android:id="@+id/btn_more_diagnostics"
+        style="@style/Widget.Tscm.Button.Outlined"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginBottom="8dp"
+        android:text="@string/btn_more_diagnostics" />
+
+    <com.google.android.material.button.MaterialButton
+        android:id="@+id/btn_more_settings"
+        style="@style/Widget.Tscm.Button.Outlined"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="@string/btn_more_settings" />
+
+</LinearLayout>

@@ -81,6 +81,14 @@ object ManifestSigner {
         return sig.sign()
     }
 
+    /** Checks a signature made by [sign] with this phone's key. */
+    fun verify(payload: ByteArray, signature: ByteArray): Boolean = runCatching {
+        Signature.getInstance("SHA256withECDSA").apply {
+            initVerify(publicKey)
+            update(payload)
+        }.verify(signature)
+    }.getOrDefault(false)
+
     private fun generateKeyPair() {
         val kpg = KeyPairGenerator.getInstance(
             KeyProperties.KEY_ALGORITHM_EC, KEYSTORE_PROVIDER

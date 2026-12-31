@@ -136,4 +136,74 @@
     <string name="toast_before_loaded">BEFORE image loaded</string>
     <string name="toast_after_loaded">AFTER image loaded</string>
     <string name="toast_captured">%1$s captured</string>
+
+    <!-- Bottom navigation -->
+    <string name="nav_capture">Capture</string>
+    <string name="nav_compare">Compare</string>
+    <string name="nav_analysis">Analysis</string>
+    <string name="nav_seals">Seals</string>
+    <string name="nav_more">More</string>
+
+    <!-- More tab -->
+    <string name="header_more">MORE</string>
+    <string name="btn_more_history">Saved scans</string>
+    <string name="btn_more_diagnostics">Diagnostic overlays</string>
+    <string name="btn_more_settings">Settings</string>
+
+    <!-- Tamper seals -->
+    <string name="header_seals">TAMPER SEALS</string>
+    <string name="btn_seal_help">How it works</string>
+    <string name="btn_new_seal">New seal</string>
+    <string name="msg_no_seals">No seals yet.\n\nClose the case, tap New seal and photograph the bead window. Come back later and tap Check to see whether the pattern has moved.</string>
+    <string name="btn_seal_check">Check</string>
+    <string name="btn_seal_log">Log</string>
+    <string name="cd_delete_seal">Delete seal</string>
+    <string name="cd_seal_image">The sealed window, straightened</string>
+    <string name="label_seal_created">Sealed %1$s</string>
+    <string name="label_seal_never_checked">Not checked yet</string>
+    <string name="label_seal_last_check">%1$s · %2$s · %3$d checks</string>
+    <string name="dlg_new_seal_title">Name this seal</string>
+    <string name="hint_seal_name">e.g. Laptop case, hotel</string>
+    <string name="label_seal_default">Seal %1$s</string>
+    <string name="dlg_next">NEXT</string>
+    <string name="dlg_close">CLOSE</string>
+    <string name="dlg_delete_seal_title">Delete this seal?</string>
+    <string name="dlg_delete_seal_msg">\"%1$s\", its reference photo and its check log will be permanently removed.</string>
+    <string name="dlg_seal_log_title">Checks of \"%1$s\"</string>
+    <string name="msg_seal_log_empty">This seal has not been checked yet.</string>
+    <string name="label_seal_log_line">%1$s — %2$s (%3$d of %4$d cells differ)</string>
+    <string name="dlg_seal_help_title">How seals work</string>
+    <string name="msg_seal_help">A seal is a window of loose coloured beads that are held still while the case is shut and tumble when it is opened.\n\n1. Shut the case, tap New seal and photograph the window. That photo becomes the reference.\n\n2. When you come back, tap Check and photograph it again. The app lines the two photos up and compares the pattern cell by cell.\n\nThe window needs four corner marks so the app can line the photos up: a black square inside a white ring inside a black ring (7, 5 and 3 units across, like the corner of a QR code), each on a white patch, one at each corner of the window. Everything to be compared has to lie inside the rectangle between the centres of the four marks.\n\nFor a good photo: all four marks in view, the window filling most of the frame, no flash, and no reflection of a lamp or window on the glass.</string>
+
+    <string name="title_seal_new">NEW SEAL · %1$s</string>
+    <string name="title_seal_check">CHECK · %1$s</string>
+    <string name="instruct_seal_capture">Fit all four corner marks in the frame, fill the frame with the window, avoid reflections.</string>
+    <string name="btn_seal_take_photo">Take photo</string>
+    <string name="btn_seal_retake">Retake</string>
+    <string name="btn_seal_show_reference">Reference</string>
+    <string name="btn_seal_show_current">Current</string>
+    <string name="btn_seal_done">Done</string>
+    <string name="label_seal_showing_reference">REFERENCE</string>
+    <string name="label_seal_showing_current">CURRENT</string>
+    <string name="msg_seal_working">Working…</string>
+    <string name="msg_seal_camera_denied">Camera permission was refused. You can still import a photo.</string>
+
+    <string name="verdict_reference_saved">REFERENCE SAVED</string>
+    <string name="detail_reference_saved">This is the area that will be compared. If it does not show the whole bead window, delete this seal and photograph it again.</string>
+    <string name="verdict_intact">INTACT</string>
+    <string name="verdict_suspect">LOOK CLOSER</string>
+    <string name="verdict_changed">CHANGED</string>
+    <string name="verdict_retake">RETAKE THE PHOTO</string>
+    <string name="verdict_reference_damaged">REFERENCE NOT TRUSTED</string>
+    <string name="verdict_failed">COULD NOT FINISH</string>
+    <string name="detail_intact">All %1$d cells match the reference.</string>
+    <string name="detail_suspect">%1$d of %2$d cells differ, outlined in red. That can be a single bead or a reflection: compare the marked spots with the reference, or retake the photo.</string>
+    <string name="detail_changed">%1$d of %2$d cells differ from the reference, outlined in red.</string>
+    <string name="detail_retake_glare">Too much of the window is washed out by a reflection. Tilt the phone or move the light, then try again.</string>
+    <string name="detail_retake_blur">This photo is much softer than the reference, so small differences cannot be trusted. Hold steady, let the camera focus, then try again.</string>
+    <string name="detail_marks_too_few">Found %1$d of the 4 corner marks. Make sure all four are in the frame, uncovered and in focus.</string>
+    <string name="detail_marks_geometry">The corner marks could not be made out clearly. Photograph the window more squarely, with all four marks in view.</string>
+    <string name="detail_marks_too_far">The window is too small in the photo. Move closer until it fills most of the frame.</string>
+    <string name="detail_unreadable">That file could not be read as a photo.</string>
+    <string name="detail_reference_damaged">The stored reference for this seal failed its integrity check (%1$s). It can no longer vouch for anything: make a new seal.</string>
 </resources>

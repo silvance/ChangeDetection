@@ -13,6 +13,7 @@ maintains a persistent case‑based library on a larger screen.
 │               Captures or imports Before/After pairs, runs change
 │               detection locally, persists scans to history, and exports
 │               saved scans as PixelSentinel Evidence Packs (zip).
+│               Also reads bead tamper seals (see docs/seal-mode.md).
 │
 └── desktop/    Go (Gin) backend + React/TypeScript frontend served as a
                 single self-contained binary at http://localhost:7421.
@@ -29,6 +30,13 @@ fetches the JDK 21 its daemon is pinned to if you don't have one.
 ./gradlew assembleDebug
 ```
 Output APK: `app/build/outputs/apk/debug/app-debug.apk`.
+
+Tests run on the JVM, no device needed:
+```sh
+./gradlew testDebugUnitTest
+```
+They cover seal mode end to end on rendered photos, and start the real
+activity under Robolectric to walk every screen.
 
 ### Desktop (`desktop/`)
 Go 1.25+ and Bun required. The Go binary embeds `frontend/dist`, so the
@@ -146,7 +154,22 @@ The legacy single‑shot endpoints (`/api/upload/before`, `/api/analyze`,
 `/api/warp`, etc.) are still served for the UI's Quick Analysis page, behind
 the same gate — they will move into the case‑based API in a follow‑up.
 
+## Tamper seals (phone)
+
+The phone app's **Seals** tab reads a physical tamper seal: a window of loose
+coloured beads, with a printed mark at each corner, that is photographed when
+a case is closed and again on return. The app straightens both photos using
+the marks, compares the bead pattern cell by cell and answers INTACT, LOOK
+CLOSER or CHANGED. The reference is hashed and signed with the phone's
+Keystore key and re-verified before every check.
+
+[docs/seal-mode.md](docs/seal-mode.md) has the workflow, what a case needs to
+provide (corner marks, beads, window), how the matching works and its limits.
+
 ## Roadmap
+
+- Tune seal matching against photos of a real printed case; export seals to
+  the desktop library.
 
 - Auto‑alignment via ORB + RANSAC; manual point picking as fallback only.
 - Move Quick Analysis off the legacy single‑shot endpoints.

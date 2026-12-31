@@ -7,4 +7,7 @@
     <color name="surface_variant">#1E1E1E</color>
     <color name="outline">#333333</color>
     <color name="error">#CF6679</color>
+    <color name="seal_ok">#00E676</color>
+    <color name="seal_warn">#FFB300</color>
+    <color name="seal_bad">#FF5252</color>
 </resources>
