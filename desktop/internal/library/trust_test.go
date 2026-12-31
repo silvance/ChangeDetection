@@ -62,9 +62,9 @@ func TestTrustStore_AddListRemove(t *testing.T) {
 func TestTrustStore_RejectsBadFingerprint(t *testing.T) {
 	ts, _ := openTrustStore(filepath.Join(t.TempDir(), "trust.json"))
 	cases := []string{
-		"",         // empty
-		"  ",       // whitespace only
-		"deadbe",   // too short
+		"",       // empty
+		"  ",     // whitespace only
+		"deadbe", // too short
 		"deadbeef" + "deadbeef" + "deadbeef" + "deadbeef" + "deadbeef" + "deadbeef" + "deadbeef" + "deadbeef" + "x", // too long
 		"deadbeefdeadbeefz", // non-hex
 		"DEADBEEFDEADBEE!",  // punctuation

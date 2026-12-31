@@ -32,7 +32,7 @@ export function ChangeDetectionTab({ ready, imageKey }: ChangeDetectionTabProps)
   // Primary controls (always visible)
   const [strength, setStrength] = useState(75);
   const [morphSize, setMorphSize] = useState(7);
-  const [highlightColor, setHighlightColor] = useState(HIGHLIGHT_PRESETS[0].hex);
+  const [highlightColor, setHighlightColor] = useState(HIGHLIGHT_PRESETS[0]!.hex);
   const [highlightAlpha, setHighlightAlpha] = useState(55); // 0–100 for slider
 
   // Advanced controls (collapsed by default)

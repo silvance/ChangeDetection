@@ -249,12 +249,27 @@ object EvidencePack {
 """
     }
 
-    private fun escape(s: String): String = s
-        .replace("\\", "\\\\")
-        .replace("\"", "\\\"")
-        .replace("\n", "\\n")
-        .replace("\r", "\\r")
-        .replace("\t", "\\t")
+    /**
+     * JSON string escaping. Every control character has to be escaped, not
+     * only the common three: a stray one (easy to pick up when a label is
+     * pasted in) otherwise makes the whole manifest unparseable and the
+     * desktop rejects the pack.
+     */
+    private fun escape(s: String): String {
+        val sb = StringBuilder(s.length + 8)
+        for (ch in s) {
+            when {
+                ch == '\\' -> sb.append("\\\\")
+                ch == '"' -> sb.append("\\\"")
+                ch == '\n' -> sb.append("\\n")
+                ch == '\r' -> sb.append("\\r")
+                ch == '\t' -> sb.append("\\t")
+                ch < ' ' -> sb.append(String.format(Locale.US, "\\u%04x", ch.code))
+                else -> sb.append(ch)
+            }
+        }
+        return sb.toString()
+    }
 
     private val isoFormatter: SimpleDateFormat by lazy {
         SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US).apply {

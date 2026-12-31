@@ -1,5 +1,0 @@
-Pillow
-streamlit
-opencv-python
-numpy
-streamlit-image-comparison==0.0.4

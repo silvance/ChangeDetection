@@ -131,9 +131,9 @@ export function SettingsPage() {
                   overflowX: 'auto',
                 }}
               >
-{`POST http://<this-machine-ip>:7421/api/v1/import/pack
+{`POST http://<this-machine-ip>:${window.location.port || '7421'}/api/v1/import/pack
 Content-Type: application/zip
-X-PixelSentinel-Token: ${info?.token ?? '<token>'}
+X-PixelSentinel-Token: ${revealToken && info?.token ? info.token : '<token>'}
 
 <Evidence Pack zip body>`}
               </Paper>

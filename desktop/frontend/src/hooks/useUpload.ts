@@ -14,6 +14,8 @@ export interface UseUploadResult {
   ready: boolean;
   // Changes on every upload — used by analysis tabs to detect when to re-run.
   imageKey: string;
+  // Message from the most recent failed upload, cleared by the next attempt.
+  error: string | null;
 }
 
 export function useUpload(): UseUploadResult {
@@ -26,9 +28,11 @@ export function useUpload(): UseUploadResult {
   // Timestamps used only for imageKey — changed on each successful upload.
   const [beforeTs, setBeforeTs] = useState(0);
   const [afterTs, setAfterTs] = useState(0);
+  const [error, setError] = useState<string | null>(null);
 
   const uploadBefore = useCallback(async (file: File): Promise<boolean> => {
     setUploadingBefore(true);
+    setError(null);
     try {
       // 1. Upload the file — backend stores it and computes alignment.
       const form = new FormData();
@@ -46,7 +50,8 @@ export function useUpload(): UseUploadResult {
       setBeforeDisplayUrl(prev => { if (prev) URL.revokeObjectURL(prev); return url; });
       setBeforeTs(Date.now());
       return true;
-    } catch {
+    } catch (e) {
+      setError(`Before image: ${(e as Error).message}`);
       return false;
     } finally {
       setUploadingBefore(false);
@@ -55,6 +60,7 @@ export function useUpload(): UseUploadResult {
 
   const uploadAfter = useCallback(async (file: File): Promise<boolean> => {
     setUploadingAfter(true);
+    setError(null);
     try {
       const form = new FormData();
       form.append('image', file);
@@ -69,7 +75,8 @@ export function useUpload(): UseUploadResult {
       setAfterDisplayUrl(prev => { if (prev) URL.revokeObjectURL(prev); return url; });
       setAfterTs(Date.now());
       return true;
-    } catch {
+    } catch (e) {
+      setError(`After image: ${(e as Error).message}`);
       return false;
     } finally {
       setUploadingAfter(false);
@@ -87,5 +94,6 @@ export function useUpload(): UseUploadResult {
     afterDisplayUrl,
     ready: beforeDisplayUrl !== null && afterDisplayUrl !== null,
     imageKey: `${beforeTs}-${afterTs}`,
+    error,
   };
 }

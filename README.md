@@ -23,14 +23,16 @@ maintains a persistent case‑based library on a larger screen.
 ## Building
 
 ### Phone (`app/`)
-JDK 17 required.
+Needs the Android SDK and a JDK (17 or newer) to launch Gradle; Gradle
+fetches the JDK 21 its daemon is pinned to if you don't have one.
 ```sh
 ./gradlew assembleDebug
 ```
 Output APK: `app/build/outputs/apk/debug/app-debug.apk`.
 
 ### Desktop (`desktop/`)
-Go 1.24+ and Bun required.
+Go 1.25+ and Bun required. The Go binary embeds `frontend/dist`, so the
+frontend has to be built first.
 ```sh
 cd desktop
 cd frontend && bun install && bun run build && cd ..
@@ -42,12 +44,43 @@ startup — phones must present this token in the
 `X-PixelSentinel-Token` header to import scans. The token is stored at
 `<data>/config.json` so it persists across restarts.
 
-Useful flags:
+Useful flags (each also has an environment variable):
 
 ```
---addr :7421            listen address (default :7421)
---data ~/.pixelsentinel data directory (default $XDG_DATA_HOME/pixelsentinel)
+--addr :7421            listen address          PIXELSENTINEL_ADDR
+--data ~/.pixelsentinel data directory          PIXELSENTINEL_DATA
+                        (default $XDG_DATA_HOME/pixelsentinel, else ~/.pixelsentinel)
 ```
+
+Checks, from `desktop/`:
+
+```sh
+go vet ./... && go test ./...
+cd frontend && bun run typecheck
+```
+
+For UI work, `bun run dev` in `desktop/frontend` serves the UI with hot
+reload on port 3000 and proxies `/api` to a `pixelsentinel` running on
+`localhost:7421` (override with `PIXELSENTINEL_BACKEND`).
+
+### Who can talk to the server
+
+The server listens on every interface by default so phones on the LAN can
+reach it. Every route except `GET /api/v1/info` is gated:
+
+- **The UI on the same machine needs no token.** That means a connection
+  from loopback, addressed to `localhost` / `127.0.0.1` / `[::1]`, and not
+  sent on behalf of some other website. Open the UI as
+  `http://localhost:7421` — reaching it by the machine's LAN IP or hostname
+  counts as remote, even from the machine itself.
+- **Everything else needs the pairing token** (`X-PixelSentinel-Token`, or
+  `Authorization: Bearer`). That includes phones, other computers, and a
+  reverse proxy running on the same machine.
+
+Traffic is plain HTTP, so the token and the evidence are readable to
+anyone who can sniff the network between phone and desktop. Keep it to a
+network you trust, or put TLS in front of it. To keep the server off the
+network entirely, run it with `--addr 127.0.0.1:7421`.
 
 ### Desktop, native window (`desktop/native/`)
 A thin OS-WebView wrapper that opens PixelSentinel in a real native
@@ -63,11 +96,19 @@ The phone exports any saved scan as an **Evidence Pack v1** — a single zip
 containing:
 
 ```
-manifest.json    metadata + analysis params + alignment points
+manifest.json    metadata + analysis params + alignment points,
+                 plus SHA-256 digests of the images and an ECDSA P-256
+                 signature from the phone's Android Keystore key
 before.jpg
 after.jpg
 result.png       optional, only when the scan has been analysed
 ```
+
+On import the desktop checks the digests and signature and records the
+verdict on the scan. Unsigned packs and packs from unknown keys still
+import — the UI flags them instead — and each scan is hash-chained to the
+previous one in its case so later tampering with stored files shows up in
+the case's ledger.
 
 You can ship the pack to the desktop by any channel; the simplest is the
 phone's share sheet. The desktop accepts it at:
@@ -88,25 +129,27 @@ POST   /api/v1/cases                                 — create case
 GET    /api/v1/cases/:id                             — get case
 DELETE /api/v1/cases/:id                             — delete case + scans
 GET    /api/v1/cases/:id/scans                       — list scans in a case
+GET    /api/v1/cases/:id/ledger                      — verify the case's hash chain
 GET    /api/v1/cases/:id/scans/:sid                  — get scan metadata
+PATCH  /api/v1/cases/:id/scans/:sid                  — edit label / target
 GET    /api/v1/cases/:id/scans/:sid/files/:filename  — fetch an image
 DELETE /api/v1/cases/:id/scans/:sid                  — delete scan
 POST   /api/v1/import/pack                           — ingest Evidence Pack
+GET    /api/v1/trust/fingerprints                    — list trusted phone keys
+POST   /api/v1/trust/fingerprints                    — trust a key fingerprint
+DELETE /api/v1/trust/fingerprints/:fingerprint       — stop trusting it
 ```
 
-All endpoints except `/info` require the pairing token.
+Access follows the rules under [Who can talk to the server](#who-can-talk-to-the-server).
 
 The legacy single‑shot endpoints (`/api/upload/before`, `/api/analyze`,
-`/api/warp`, etc.) are still served for the bundled React UI — they will
-move into the new case‑based UI in a follow‑up.
+`/api/warp`, etc.) are still served for the UI's Quick Analysis page, behind
+the same gate — they will move into the case‑based API in a follow‑up.
 
 ## Roadmap
 
-- React UI overhaul: case list, scan library, scan detail viewer.
-- Native shell via Wails (single executable per OS, no localhost browser).
 - Auto‑alignment via ORB + RANSAC; manual point picking as fallback only.
-- Chain‑of‑custody hashes + signed pack exports backed by Android Keystore.
-- Time‑series scan view across repeated visits.
+- Move Quick Analysis off the legacy single‑shot endpoints.
 
 ## Attribution
 

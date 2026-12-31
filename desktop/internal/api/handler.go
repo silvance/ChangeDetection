@@ -2,6 +2,7 @@ package api
 
 import (
 	"encoding/json"
+	"errors"
 	"image"
 	_ "image/jpeg"
 	"image/png"
@@ -326,12 +327,25 @@ func parseDiffOpts(c *gin.Context) imgproc.DiffOptions {
 	}
 }
 
+// maxUploadBytes caps a single Before/After upload. Phone and DSLR originals
+// run to tens of megabytes; nothing legitimate comes near this.
+const maxUploadBytes = 256 << 20
+
 // decodeFormImage parses the multipart form and decodes the named image file.
 func decodeFormImage(c *gin.Context, field string) (image.Image, state.Dims, bool) {
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, maxUploadBytes)
 	if err := c.Request.ParseMultipartForm(64 << 20); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "failed to parse form: " + err.Error()})
+		status := http.StatusBadRequest
+		var tooBig *http.MaxBytesError
+		if errors.As(err, &tooBig) {
+			status = http.StatusRequestEntityTooLarge
+		}
+		c.JSON(status, gin.H{"error": "failed to parse form: " + err.Error()})
 		return nil, state.Dims{}, false
 	}
+	// Uploads past the 64 MiB in-memory threshold spill to temp files that
+	// nothing else removes.
+	defer c.Request.MultipartForm.RemoveAll() //nolint:errcheck
 	f, _, err := c.Request.FormFile(field)
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "missing '" + field + "' field"})
@@ -368,4 +382,3 @@ func parseFloatDefault(s string, def float64) float64 {
 	}
 	return v
 }
-

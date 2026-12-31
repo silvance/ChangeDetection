@@ -7,11 +7,13 @@
 package v1
 
 import (
+	"crypto/subtle"
 	"errors"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -25,11 +27,11 @@ import (
 // running daemon — the phone uses this to verify it's pointed at a
 // PixelSentinel instance and not some other Gin server on the same port.
 type ServerInfo struct {
-	Name      string `json:"name"`
-	Version   string `json:"version"`
-	DataDir   string `json:"dataDir,omitempty"`   // populated for loopback callers only
-	Token     string `json:"token,omitempty"`     // ditto — never leaks off-host
-	Loopback  bool   `json:"loopback"`            // true when the request came from this host
+	Name     string `json:"name"`
+	Version  string `json:"version"`
+	DataDir  string `json:"dataDir,omitempty"` // populated for loopback callers only
+	Token    string `json:"token,omitempty"`   // ditto — never leaks off-host
+	Loopback bool   `json:"loopback"`          // true when the request came from this host
 }
 
 // Register attaches all v1 routes to the given Gin group.
@@ -42,7 +44,7 @@ func Register(g *gin.RouterGroup, lib *library.Library, info ServerInfo) {
 
 	// Authenticated — anything that touches the library.
 	auth := g.Group("/")
-	auth.Use(requirePairingToken(lib))
+	auth.Use(RequirePairingToken(lib))
 
 	auth.GET("/cases", h.listCases)
 	auth.POST("/cases", h.createCase)
@@ -73,31 +75,37 @@ type handlers struct {
 
 // ── Auth ───────────────────────────────────────────────────────────────────
 
-// requirePairingToken gates v1 endpoints. Two trust modes:
+// RequirePairingToken gates everything that touches the library or the
+// operator's images. Two trust modes:
 //
-//   - Loopback (the request originated on the same machine the server
-//     runs on) is trusted unconditionally. This is what lets the bundled
-//     React UI talk to /api/v1 without making the operator paste a token
-//     into their own browser. Anyone with shell access on the box could
-//     hit the endpoints anyway, so requiring a token here would buy
-//     nothing but friction.
+//   - Local UI traffic (see isLocalRequest) is trusted unconditionally.
+//     This is what lets the bundled React UI talk to the API without making
+//     the operator paste a token into their own browser. Anyone with shell
+//     access on the box could hit the endpoints anyway, so requiring a
+//     token here would buy nothing but friction.
 //
 //   - Anything else (a phone on the LAN, a dev machine, a future
 //     companion) must present the pairing token in either
 //     X-PixelSentinel-Token or Authorization: Bearer <token>.
-func requirePairingToken(lib *library.Library) gin.HandlerFunc {
+//
+// Exported so the server can put the legacy /api/* routes behind the same
+// gate — they hold the operator's working images too.
+func RequirePairingToken(lib *library.Library) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		if isLoopback(remoteHost(c.Request.RemoteAddr)) {
+		if isLocalRequest(c.Request) {
 			c.Next()
 			return
 		}
 		got := c.GetHeader("X-PixelSentinel-Token")
 		if got == "" {
 			if h := c.GetHeader("Authorization"); strings.HasPrefix(h, "Bearer ") {
-				got = strings.TrimPrefix(h, "Bearer ")
+				got = strings.TrimSpace(strings.TrimPrefix(h, "Bearer "))
 			}
 		}
-		if got == "" || !constantTimeEq(got, lib.PairingToken()) {
+		// ConstantTimeCompare returns 0 immediately on a length mismatch,
+		// which only reveals the token's length — and that is public (48 hex
+		// characters, see library.generateToken).
+		if got == "" || subtle.ConstantTimeCompare([]byte(got), []byte(lib.PairingToken())) != 1 {
 			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{
 				"error": "missing or invalid pairing token",
 			})
@@ -105,6 +113,37 @@ func requirePairingToken(lib *library.Library) gin.HandlerFunc {
 		}
 		c.Next()
 	}
+}
+
+// isLocalRequest reports whether a request is the operator's own browser (or
+// the native shell's WebView) talking to the server on the same machine.
+// A loopback TCP peer alone is not enough, because the operator's browser is
+// also a loopback peer when some *other* site makes it send the request:
+//
+//   - DNS rebinding: a page on evil.example re-points its own hostname at
+//     127.0.0.1 and then reads the API same-origin. Those requests carry
+//     "Host: evil.example", so the Host header must name this machine.
+//
+//   - Cross-site requests: a page anywhere can POST to http://localhost:7421
+//     without a preflight. Browsers attach an Origin header to those, so a
+//     present Origin must itself be a loopback origin.
+//
+// Requests that fail either check are not rejected outright; they simply
+// fall through to the pairing-token requirement like any off-host caller.
+func isLocalRequest(r *http.Request) bool {
+	if !isLoopback(remoteHost(r.RemoteAddr)) {
+		return false
+	}
+	if !isLoopbackName(hostOnly(r.Host)) {
+		return false
+	}
+	if origin := r.Header.Get("Origin"); origin != "" {
+		u, err := url.Parse(origin)
+		if err != nil || !isLoopbackName(u.Hostname()) {
+			return false
+		}
+	}
+	return true
 }
 
 func isLoopback(ip string) bool {
@@ -116,6 +155,22 @@ func isLoopback(ip string) bool {
 		return false
 	}
 	return parsed.IsLoopback()
+}
+
+// isLoopbackName reports whether a host (as it appears in a Host or Origin
+// header, port already stripped) refers to this machine: "localhost" or a
+// loopback IP literal.
+func isLoopbackName(host string) bool {
+	host = strings.TrimSuffix(strings.ToLower(host), ".")
+	return host == "localhost" || isLoopback(host)
+}
+
+// hostOnly strips the optional port (and IPv6 brackets) from a Host header.
+func hostOnly(hostport string) string {
+	if h, _, err := net.SplitHostPort(hostport); err == nil {
+		return h
+	}
+	return strings.TrimSuffix(strings.TrimPrefix(hostport, "["), "]")
 }
 
 // remoteHost extracts the IP from an http.Request.RemoteAddr ("host:port").
@@ -130,31 +185,11 @@ func remoteHost(remoteAddr string) string {
 	return host
 }
 
-// constantTimeEq is a length-then-byte comparison that is constant time wrt
-// the secret on the right. We reimplement it locally rather than pulling in
-// crypto/subtle just to avoid the cargo-cult import in handlers.
-func constantTimeEq(got, want string) bool {
-	if len(got) != len(want) {
-		// Still loop the length of want so timing doesn't reveal length.
-		var diff byte
-		for i := 0; i < len(want); i++ {
-			diff |= want[i]
-		}
-		_ = diff
-		return false
-	}
-	var diff byte
-	for i := 0; i < len(want); i++ {
-		diff |= got[i] ^ want[i]
-	}
-	return diff == 0
-}
-
 // ── Handlers ───────────────────────────────────────────────────────────────
 
 func (h *handlers) getInfo(c *gin.Context) {
 	resp := h.info
-	if isLoopback(remoteHost(c.Request.RemoteAddr)) {
+	if isLocalRequest(c.Request) {
 		resp.Loopback = true
 		resp.Token = h.lib.PairingToken()
 		// DataDir is set during construction by the caller via Register.
@@ -170,7 +205,7 @@ func (h *handlers) getInfo(c *gin.Context) {
 func (h *handlers) listCases(c *gin.Context) {
 	cases, err := h.lib.ListCases()
 	if err != nil {
-		fail(c, http.StatusInternalServerError, err)
+		failLib(c, err)
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"cases": cases})
@@ -194,7 +229,7 @@ func (h *handlers) createCase(c *gin.Context) {
 	}
 	cs, err := h.lib.CreateCase(name, strings.TrimSpace(req.Notes))
 	if err != nil {
-		fail(c, http.StatusInternalServerError, err)
+		failLib(c, err)
 		return
 	}
 	c.JSON(http.StatusCreated, cs)
@@ -203,7 +238,7 @@ func (h *handlers) createCase(c *gin.Context) {
 func (h *handlers) getCase(c *gin.Context) {
 	cs, err := h.lib.GetCase(c.Param("caseId"))
 	if err != nil {
-		fail(c, http.StatusNotFound, err)
+		failLib(c, err)
 		return
 	}
 	c.JSON(http.StatusOK, cs)
@@ -211,7 +246,7 @@ func (h *handlers) getCase(c *gin.Context) {
 
 func (h *handlers) deleteCase(c *gin.Context) {
 	if err := h.lib.DeleteCase(c.Param("caseId")); err != nil {
-		fail(c, http.StatusInternalServerError, err)
+		failLib(c, err)
 		return
 	}
 	c.Status(http.StatusNoContent)
@@ -220,7 +255,7 @@ func (h *handlers) deleteCase(c *gin.Context) {
 func (h *handlers) getLedger(c *gin.Context) {
 	entries, err := h.lib.Ledger(c.Param("caseId"))
 	if err != nil {
-		fail(c, http.StatusNotFound, err)
+		failLib(c, err)
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"ledger": entries})
@@ -229,7 +264,7 @@ func (h *handlers) getLedger(c *gin.Context) {
 func (h *handlers) listScans(c *gin.Context) {
 	scans, err := h.lib.ListScans(c.Param("caseId"))
 	if err != nil {
-		fail(c, http.StatusNotFound, err)
+		failLib(c, err)
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"scans": scans})
@@ -238,7 +273,7 @@ func (h *handlers) listScans(c *gin.Context) {
 func (h *handlers) getScan(c *gin.Context) {
 	s, err := h.lib.GetScan(c.Param("caseId"), c.Param("scanId"))
 	if err != nil {
-		fail(c, http.StatusNotFound, err)
+		failLib(c, err)
 		return
 	}
 	c.JSON(http.StatusOK, s)
@@ -262,7 +297,7 @@ func (h *handlers) patchScan(c *gin.Context) {
 		library.ScanMetaPatch{Label: req.Label, Target: req.Target},
 	)
 	if err != nil {
-		fail(c, http.StatusNotFound, err)
+		failLib(c, err)
 		return
 	}
 	c.JSON(http.StatusOK, s)
@@ -271,7 +306,7 @@ func (h *handlers) patchScan(c *gin.Context) {
 func (h *handlers) getScanFile(c *gin.Context) {
 	path, err := h.lib.ScanFilePath(c.Param("caseId"), c.Param("scanId"), c.Param("name"))
 	if err != nil {
-		fail(c, http.StatusBadRequest, err)
+		failLib(c, err)
 		return
 	}
 	c.File(path)
@@ -279,7 +314,7 @@ func (h *handlers) getScanFile(c *gin.Context) {
 
 func (h *handlers) deleteScan(c *gin.Context) {
 	if err := h.lib.DeleteScan(c.Param("caseId"), c.Param("scanId")); err != nil {
-		fail(c, http.StatusInternalServerError, err)
+		failLib(c, err)
 		return
 	}
 	c.Status(http.StatusNoContent)
@@ -297,6 +332,11 @@ func (h *handlers) deleteScan(c *gin.Context) {
 func (h *handlers) importPack(c *gin.Context) {
 	caseID := strings.TrimSpace(c.Query("caseId"))
 
+	// Cap the request before anything parses it. Without this the multipart
+	// branch would happily spool an arbitrarily large upload to temp files
+	// before the pack-size check below ever ran.
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, evidencepack.MaxSize+multipartSlack)
+
 	var packBytes []byte
 	switch ct := c.GetHeader("Content-Type"); {
 	case strings.HasPrefix(ct, "multipart/form-data"):
@@ -305,7 +345,7 @@ func (h *handlers) importPack(c *gin.Context) {
 		}
 		fh, err := c.FormFile("pack")
 		if err != nil {
-			fail(c, http.StatusBadRequest, fmt.Errorf("missing pack field: %w", err))
+			fail(c, bodyErrStatus(err), fmt.Errorf("missing pack field: %w", err))
 			return
 		}
 		// Gin spills multipart bodies larger than DefaultMaxMemory (32MiB)
@@ -330,7 +370,7 @@ func (h *handlers) importPack(c *gin.Context) {
 	default:
 		body, err := io.ReadAll(io.LimitReader(c.Request.Body, evidencepack.MaxSize+1))
 		if err != nil {
-			fail(c, http.StatusBadRequest, err)
+			fail(c, bodyErrStatus(err), err)
 			return
 		}
 		packBytes = body
@@ -359,6 +399,7 @@ func (h *handlers) importPack(c *gin.Context) {
 		return
 	}
 
+	autoCreated := false
 	if caseID == "" {
 		// Auto-create a case if the caller didn't pick one.
 		name := strings.TrimSpace(pack.Manifest.Label)
@@ -367,10 +408,11 @@ func (h *handlers) importPack(c *gin.Context) {
 		}
 		cs, err := h.lib.CreateCase(name, "Auto-created on phone import.")
 		if err != nil {
-			fail(c, http.StatusInternalServerError, err)
+			failLib(c, err)
 			return
 		}
 		caseID = cs.ID
+		autoCreated = true
 	}
 
 	captured, _ := time.Parse(time.RFC3339, pack.Manifest.CapturedAt)
@@ -415,7 +457,11 @@ func (h *handlers) importPack(c *gin.Context) {
 		ResultPNG: pack.ResultPNG,
 	})
 	if err != nil {
-		fail(c, http.StatusInternalServerError, err)
+		if autoCreated {
+			// Don't leave an empty case behind for an import that failed.
+			_ = h.lib.DeleteCase(caseID)
+		}
+		failLib(c, err)
 		return
 	}
 	c.JSON(http.StatusCreated, gin.H{
@@ -463,8 +509,40 @@ func (h *handlers) removeTrust(c *gin.Context) {
 
 // ── Helpers ────────────────────────────────────────────────────────────────
 
+// multipartSlack is headroom over evidencepack.MaxSize for multipart
+// boundaries, part headers and the caseId field.
+const multipartSlack = 1 << 20
+
 func fail(c *gin.Context, status int, err error) {
 	c.AbortWithStatusJSON(status, gin.H{"error": err.Error()})
+}
+
+// failLib reports an error from the library. Known conditions map to their
+// natural status code; anything else is a 500 with a generic message, so
+// filesystem errors (which carry absolute paths under the data dir) are
+// logged for the operator rather than sent to the caller.
+func failLib(c *gin.Context, err error) {
+	switch {
+	case errors.Is(err, library.ErrNotFound):
+		fail(c, http.StatusNotFound, err)
+	case errors.Is(err, library.ErrInvalidID):
+		fail(c, http.StatusBadRequest, err)
+	case errors.Is(err, library.ErrScanExists):
+		fail(c, http.StatusConflict, err)
+	default:
+		_ = c.Error(err)
+		fail(c, http.StatusInternalServerError, errors.New("internal error"))
+	}
+}
+
+// bodyErrStatus picks 413 when a read failed because the body hit the
+// MaxBytesReader cap, 400 otherwise.
+func bodyErrStatus(err error) int {
+	var tooBig *http.MaxBytesError
+	if errors.As(err, &tooBig) {
+		return http.StatusRequestEntityTooLarge
+	}
+	return http.StatusBadRequest
 }
 
 func fallback(s, def string) string {

@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import Alert from '@mui/material/Alert';
 import Box from '@mui/material/Box';
 import Container from '@mui/material/Container';
 import Fab from '@mui/material/Fab';
@@ -42,6 +43,7 @@ export function QuickAnalysisPage() {
     afterDisplayUrl,
     ready,
     imageKey,
+    error: uploadError,
   } = useUpload();
 
   const clearWarp = () => {
@@ -80,6 +82,11 @@ export function QuickAnalysisPage() {
       {(uploadingBefore || uploadingAfter) && <LinearProgress />}
 
       <Container maxWidth={false} sx={{ py: 3, px: 4 }}>
+        {uploadError && (
+          <Alert severity="error" sx={{ mb: 2 }}>
+            Upload failed. {uploadError}
+          </Alert>
+        )}
         <UploadPanel
           before={before}
           after={after}

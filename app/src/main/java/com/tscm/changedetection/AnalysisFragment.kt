@@ -199,17 +199,23 @@ class AnalysisFragment : Fragment() {
         // Advanced params (pre-blur, min region, opacity, normalize-luma) are
         // collapsed by default. Most operators only tune strength/morph/close
         // and the highlight colour; surfacing the rest costs a lot of vertical
-        // space on small screens.
-        binding.btnAdvancedToggle.setOnClickListener {
-            val showing = binding.groupAdvancedParams.visibility == View.VISIBLE
-            binding.groupAdvancedParams.visibility = if (showing) View.GONE else View.VISIBLE
-            binding.btnAdvancedToggle.setText(
-                if (showing) R.string.btn_show_advanced else R.string.btn_hide_advanced
-            )
-            binding.btnAdvancedToggle.setIconResource(
-                if (showing) android.R.drawable.arrow_down_float
-                else android.R.drawable.arrow_up_float
-            )
+        // space on small screens. Only the portrait phone layout has the
+        // toggle; the landscape and tablet layouts have the room to show the
+        // advanced params all the time, so both views are absent there.
+        val advancedToggle = binding.btnAdvancedToggle
+        val advancedParams = binding.groupAdvancedParams
+        if (advancedToggle != null && advancedParams != null) {
+            advancedToggle.setOnClickListener {
+                val showing = advancedParams.visibility == View.VISIBLE
+                advancedParams.visibility = if (showing) View.GONE else View.VISIBLE
+                advancedToggle.setText(
+                    if (showing) R.string.btn_show_advanced else R.string.btn_hide_advanced
+                )
+                advancedToggle.setIconResource(
+                    if (showing) android.R.drawable.arrow_down_float
+                    else android.R.drawable.arrow_up_float
+                )
+            }
         }
 
         binding.seekStrength.max = 95

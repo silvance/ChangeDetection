@@ -91,3 +91,66 @@ func TestClampFloat_HandlesNaN(t *testing.T) {
 		t.Errorf("-Inf clamp got %v, want 0", got)
 	}
 }
+
+// rawZip builds a zip from name/body pairs in order, duplicates included.
+func rawZip(t *testing.T, entries ...[2]string) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	for _, e := range entries {
+		w, err := zw.Create(e[0])
+		if err != nil {
+			t.Fatalf("zip create %q: %v", e[0], err)
+		}
+		w.Write([]byte(e[1]))
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatalf("zip: %v", err)
+	}
+	return buf.Bytes()
+}
+
+const minimalManifest = `{"version":1,"label":"x","capturedAt":"2026-01-01T00:00:00Z",` +
+	`"files":{"before":"before.jpg","after":"after.jpg"}}`
+
+// Two entries sharing a name leave it up to the zip reader which bytes
+// "before.jpg" means — exactly the ambiguity a tamperer wants.
+func TestRead_RejectsDuplicateEntries(t *testing.T) {
+	z := rawZip(t,
+		[2]string{"manifest.json", minimalManifest},
+		[2]string{"before.jpg", "real"},
+		[2]string{"after.jpg", "a"},
+		[2]string{"before.jpg", "swapped"},
+	)
+	if _, err := Read(z); err == nil {
+		t.Fatal("Read accepted a pack with a duplicated entry")
+	}
+}
+
+func TestRead_RejectsTooManyEntries(t *testing.T) {
+	entries := [][2]string{
+		{"manifest.json", minimalManifest},
+		{"before.jpg", "b"},
+		{"after.jpg", "a"},
+	}
+	for i := 0; len(entries) <= maxEntries; i++ {
+		entries = append(entries, [2]string{"pad" + string(rune('a'+i)), "x"})
+	}
+	if _, err := Read(rawZip(t, entries...)); err == nil {
+		t.Fatalf("Read accepted a pack with %d entries", len(entries))
+	}
+}
+
+func TestRead_RejectsNestedEntryNames(t *testing.T) {
+	for _, name := range []string{"../before.jpg", "dir/before.jpg", `dir\before.jpg`, ".."} {
+		z := rawZip(t,
+			[2]string{"manifest.json", minimalManifest},
+			[2]string{"before.jpg", "b"},
+			[2]string{"after.jpg", "a"},
+			[2]string{name, "x"},
+		)
+		if _, err := Read(z); err == nil {
+			t.Errorf("Read accepted entry name %q", name)
+		}
+	}
+}

@@ -24,11 +24,68 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/google/uuid"
 )
+
+// ── Errors ─────────────────────────────────────────────────────────────────
+
+// Sentinel errors, so the HTTP layer can pick a status code with errors.Is
+// instead of echoing raw filesystem errors (and their absolute paths) to
+// whoever is on the other end of the socket.
+var (
+	// ErrNotFound means the case or scan does not exist.
+	ErrNotFound = errors.New("not found")
+	// ErrInvalidID means a case or scan ID is not a plain identifier.
+	ErrInvalidID = errors.New("invalid id")
+	// ErrScanExists means a scan with the same ID is already in the case.
+	ErrScanExists = errors.New("scan already exists")
+)
+
+// maxIDLen bounds case and scan IDs. Server-generated IDs are 36-char UUIDs;
+// the headroom is for producer-chosen scan IDs.
+const maxIDLen = 128
+
+// ValidID reports whether id is safe to use as a single path element under
+// the library root. Case and scan IDs become directory names, and scan IDs
+// can arrive from an untrusted Evidence Pack manifest or straight from a URL
+// path parameter, so anything that is not a plain identifier is refused:
+// "..", path separators, and the dot-prefixed names the library reserves for
+// its own staging and temp entries.
+func ValidID(id string) bool {
+	if id == "" || len(id) > maxIDLen || id[0] == '.' {
+		return false
+	}
+	for i := 0; i < len(id); i++ {
+		c := id[i]
+		switch {
+		case c >= 'a' && c <= 'z', c >= 'A' && c <= 'Z', c >= '0' && c <= '9':
+		case c == '-', c == '_', c == '.':
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+func checkID(kind, id string) error {
+	if !ValidID(id) {
+		return fmt.Errorf("%s id: %w", kind, ErrInvalidID)
+	}
+	return nil
+}
+
+// notFound maps a missing-file error to ErrNotFound; other errors pass
+// through unchanged.
+func notFound(kind string, err error) error {
+	if errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("%s %w", kind, ErrNotFound)
+	}
+	return err
+}
 
 // ── On-disk types ──────────────────────────────────────────────────────────
 
@@ -50,16 +107,16 @@ type CaseSummary struct {
 // Scan is a single before/after/result triple inside a case, usually imported
 // from the phone client as an Evidence Pack.
 type Scan struct {
-	ID         string     `json:"id"`
-	CaseID     string     `json:"caseId"`
-	Label      string     `json:"label"`
+	ID     string `json:"id"`
+	CaseID string `json:"caseId"`
+	Label  string `json:"label"`
 	// Target groups scans of the same physical place across visits, so the
 	// time-series view can stack them. Empty string is treated as
 	// "Untagged" by the UI. Operators set it on the desktop after import.
 	Target     string     `json:"target,omitempty"`
 	CapturedAt time.Time  `json:"capturedAt"`
 	ImportedAt time.Time  `json:"importedAt"`
-	Source     string     `json:"source"`           // e.g. "phone:android"
+	Source     string     `json:"source"` // e.g. "phone:android"
 	Stats      ScanStats  `json:"stats"`
 	Params     ScanParams `json:"params"`
 	Files      ScanFiles  `json:"files"`
@@ -167,7 +224,7 @@ func (l *Library) sweepStaging() {
 		return
 	}
 	for _, e := range entries {
-		if !e.IsDir() {
+		if !e.IsDir() || !ValidID(e.Name()) {
 			continue
 		}
 		scansDir := l.caseScansDir(e.Name())
@@ -273,7 +330,7 @@ func (l *Library) ListCases() ([]CaseSummary, error) {
 	}
 	out := make([]CaseSummary, 0, len(entries))
 	for _, e := range entries {
-		if !e.IsDir() {
+		if !e.IsDir() || !ValidID(e.Name()) {
 			continue
 		}
 		c, err := l.readCaseLocked(e.Name())
@@ -291,6 +348,9 @@ func (l *Library) ListCases() ([]CaseSummary, error) {
 
 // GetCase returns the case with the given ID.
 func (l *Library) GetCase(id string) (*Case, error) {
+	if err := checkID("case", id); err != nil {
+		return nil, err
+	}
 	l.mu.RLock()
 	defer l.mu.RUnlock()
 	return l.readCaseLocked(id)
@@ -299,7 +359,7 @@ func (l *Library) GetCase(id string) (*Case, error) {
 func (l *Library) readCaseLocked(id string) (*Case, error) {
 	b, err := os.ReadFile(l.caseMetaPath(id))
 	if err != nil {
-		return nil, err
+		return nil, notFound("case", err)
 	}
 	var c Case
 	if err := json.Unmarshal(b, &c); err != nil {
@@ -311,8 +371,8 @@ func (l *Library) readCaseLocked(id string) (*Case, error) {
 // DeleteCase removes a case and all of its scans. There is no trash —
 // callers should confirm with the user first.
 func (l *Library) DeleteCase(id string) error {
-	if id == "" {
-		return errors.New("empty case id")
+	if err := checkID("case", id); err != nil {
+		return err
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -357,8 +417,15 @@ type ScanInputFiles struct {
 // already ignores because it has no manifest.json) and never a half-
 // written scan that the UI would treat as real.
 func (l *Library) AddScan(caseID string, s Scan, files ScanInputFiles) (*Scan, error) {
-	if caseID == "" {
-		return nil, errors.New("empty case id")
+	if err := checkID("case", caseID); err != nil {
+		return nil, err
+	}
+	// The scan ID is optional (one is generated below), but when the producer
+	// supplied one it becomes a directory name, so it gets the same scrutiny.
+	if s.ID != "" {
+		if err := checkID("scan", s.ID); err != nil {
+			return nil, err
+		}
 	}
 	if len(files.BeforeJPG) == 0 || len(files.AfterJPG) == 0 {
 		return nil, errors.New("before and after images are required")
@@ -367,7 +434,7 @@ func (l *Library) AddScan(caseID string, s Scan, files ScanInputFiles) (*Scan, e
 	defer l.mu.Unlock()
 
 	if _, err := l.readCaseLocked(caseID); err != nil {
-		return nil, fmt.Errorf("case not found: %w", err)
+		return nil, err
 	}
 
 	if s.ID == "" {
@@ -401,7 +468,7 @@ func (l *Library) AddScan(caseID string, s Scan, files ScanInputFiles) (*Scan, e
 	}
 	finalDir := l.scanDir(caseID, s.ID)
 	if _, err := os.Stat(finalDir); err == nil {
-		return nil, fmt.Errorf("scan %s already exists in case %s", s.ID, caseID)
+		return nil, fmt.Errorf("%w: %s", ErrScanExists, s.ID)
 	}
 
 	// MkdirTemp creates a uniquely-named sibling so two concurrent imports
@@ -488,8 +555,14 @@ func writeLengthPrefixed(w io.Writer, b []byte) {
 
 // ListScans returns all scans in a case sorted newest-first by CapturedAt.
 func (l *Library) ListScans(caseID string) ([]Scan, error) {
+	if err := checkID("case", caseID); err != nil {
+		return nil, err
+	}
 	l.mu.RLock()
 	defer l.mu.RUnlock()
+	if _, err := l.readCaseLocked(caseID); err != nil {
+		return nil, err
+	}
 	return l.listScansLocked(caseID)
 }
 
@@ -518,13 +591,13 @@ func (l *Library) listScansLocked(caseID string) ([]Scan, error) {
 	entries, err := os.ReadDir(l.caseScansDir(caseID))
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
-			return nil, nil
+			return []Scan{}, nil
 		}
 		return nil, err
 	}
 	out := make([]Scan, 0, len(entries))
 	for _, e := range entries {
-		if !e.IsDir() || isStagingDir(e.Name()) {
+		if !e.IsDir() || !ValidID(e.Name()) {
 			continue
 		}
 		s, err := l.readScanLocked(caseID, e.Name())
@@ -549,7 +622,7 @@ func (l *Library) countScansLocked(caseID string) (int, error) {
 	}
 	n := 0
 	for _, e := range entries {
-		if e.IsDir() && !isStagingDir(e.Name()) {
+		if e.IsDir() && ValidID(e.Name()) {
 			n++
 		}
 	}
@@ -561,11 +634,14 @@ func (l *Library) countScansLocked(caseID string) (int, error) {
 // and must be invisible to readers — only AddScan's own rename promotes
 // them into the case.
 func isStagingDir(name string) bool {
-	return len(name) > len(".staging-") && name[:len(".staging-")] == ".staging-"
+	return len(name) > len(".staging-") && strings.HasPrefix(name, ".staging-")
 }
 
 // GetScan returns a scan by id.
 func (l *Library) GetScan(caseID, scanID string) (*Scan, error) {
+	if err := checkScanIDs(caseID, scanID); err != nil {
+		return nil, err
+	}
 	l.mu.RLock()
 	defer l.mu.RUnlock()
 	return l.readScanLocked(caseID, scanID)
@@ -574,7 +650,7 @@ func (l *Library) GetScan(caseID, scanID string) (*Scan, error) {
 func (l *Library) readScanLocked(caseID, scanID string) (*Scan, error) {
 	b, err := os.ReadFile(l.scanManifestPath(caseID, scanID))
 	if err != nil {
-		return nil, err
+		return nil, notFound("scan", err)
 	}
 	var s Scan
 	if err := json.Unmarshal(b, &s); err != nil {
@@ -586,33 +662,56 @@ func (l *Library) readScanLocked(caseID, scanID string) (*Scan, error) {
 // ScanFilePath returns an absolute path to a file inside a scan, refusing
 // any path that would escape the scan dir.
 func (l *Library) ScanFilePath(caseID, scanID, name string) (string, error) {
+	if err := checkScanIDs(caseID, scanID); err != nil {
+		return "", err
+	}
+	// Same rule as IDs: one plain path element, nothing dot-prefixed.
+	if !ValidID(name) {
+		return "", fmt.Errorf("file name: %w", ErrInvalidID)
+	}
 	l.mu.RLock()
 	defer l.mu.RUnlock()
-	cleaned := filepath.Clean(name)
-	if cleaned != filepath.Base(cleaned) || cleaned == "." || cleaned == ".." {
-		return "", errors.New("invalid file name")
+	path := filepath.Join(l.scanDir(caseID, scanID), name)
+	if fi, err := os.Stat(path); err != nil {
+		return "", notFound("file", err)
+	} else if !fi.Mode().IsRegular() {
+		return "", fmt.Errorf("file %w", ErrNotFound)
 	}
-	return filepath.Join(l.scanDir(caseID, scanID), cleaned), nil
+	return path, nil
+}
+
+func checkScanIDs(caseID, scanID string) error {
+	if err := checkID("case", caseID); err != nil {
+		return err
+	}
+	return checkID("scan", scanID)
 }
 
 // LedgerEntry is one row of the verifiable hash chain for a case.
 type LedgerEntry struct {
-	ScanID       string    `json:"scanId"`
-	Label        string    `json:"label"`
-	CapturedAt   time.Time `json:"capturedAt"`
-	ContentHash  string    `json:"contentHash"`
-	PrevHash     string    `json:"prevHash,omitempty"`
-	Verified     bool      `json:"verified"`
-	VerifyError  string    `json:"verifyError,omitempty"`
-	ChainBroken  bool      `json:"chainBroken,omitempty"`
+	ScanID      string    `json:"scanId"`
+	Label       string    `json:"label"`
+	CapturedAt  time.Time `json:"capturedAt"`
+	ContentHash string    `json:"contentHash"`
+	PrevHash    string    `json:"prevHash,omitempty"`
+	Verified    bool      `json:"verified"`
+	VerifyError string    `json:"verifyError,omitempty"`
+	ChainBroken bool      `json:"chainBroken,omitempty"`
 }
 
 // Ledger returns the full verifiable hash chain for a case in import order
 // (oldest-first), recomputing each scan's contentHash from the bytes on
 // disk and checking that the chain's prevHash links match.
 func (l *Library) Ledger(caseID string) ([]LedgerEntry, error) {
+	if err := checkID("case", caseID); err != nil {
+		return nil, err
+	}
 	l.mu.RLock()
 	defer l.mu.RUnlock()
+
+	if _, err := l.readCaseLocked(caseID); err != nil {
+		return nil, err
+	}
 
 	chrono, err := l.scansByImportLocked(caseID)
 	if err != nil {
@@ -673,6 +772,9 @@ type ScanMetaPatch struct {
 // immutable from this entry point — changing them would invalidate the
 // chain of custody.
 func (l *Library) UpdateScanMeta(caseID, scanID string, patch ScanMetaPatch) (*Scan, error) {
+	if err := checkScanIDs(caseID, scanID); err != nil {
+		return nil, err
+	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	s, err := l.readScanLocked(caseID, scanID)
@@ -694,6 +796,9 @@ func (l *Library) UpdateScanMeta(caseID, scanID string, patch ScanMetaPatch) (*S
 
 // DeleteScan removes a scan and its files.
 func (l *Library) DeleteScan(caseID, scanID string) error {
+	if err := checkScanIDs(caseID, scanID); err != nil {
+		return err
+	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if err := os.RemoveAll(l.scanDir(caseID, scanID)); err != nil {
