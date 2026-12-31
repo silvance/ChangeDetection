@@ -135,7 +135,7 @@ export function ScanDetailPage({ caseId, scanId, onBack }: Props) {
 
       <Box sx={{ px: 4, py: 3 }}>
         <Grid container spacing={3}>
-          <Grid item xs={12} md={8}>
+          <Grid size={{ xs: 12, md: 8 }}>
             <Stack spacing={3}>
               {resultUrl && (
                 <ImageCard title="Result (highlight)" url={resultUrl} accent />
@@ -154,7 +154,7 @@ export function ScanDetailPage({ caseId, scanId, onBack }: Props) {
             </Stack>
           </Grid>
 
-          <Grid item xs={12} md={4}>
+          <Grid size={{ xs: 12, md: 4 }}>
             <Stack spacing={2}>
               <StatsCard scan={scan} />
               <SignatureCard scan={scan} />
@@ -523,6 +523,7 @@ function StatRow({
       </Typography>
       <Typography
         variant="body2"
+        component="div"
         color={highlight ? 'primary.main' : 'text.primary'}
         fontWeight={highlight ? 600 : 500}
       >

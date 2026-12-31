@@ -1,7 +1,9 @@
 import { serve } from "bun";
 import index from "./index.html";
 
-const GO_BACKEND = "http://localhost:8080";
+// The Go server's default listen address (see defaultAddr in ../main.go).
+// Point PIXELSENTINEL_BACKEND elsewhere if you run it with --addr.
+const GO_BACKEND = process.env.PIXELSENTINEL_BACKEND ?? "http://localhost:7421";
 
 const server = serve({
   routes: {

@@ -55,16 +55,15 @@ export function AlignmentDialog({ open, beforeUrl, afterUrl, beforeDims, afterDi
   const allComplete = completePairs === pairs.length;
 
   const pendingIdx = pairs.findIndex(p => !p.src || !p.dst);
+  const pending = pairs[pendingIdx] ?? null;
   const pendingSide: 'src' | 'dst' | null =
-    pendingIdx === -1 ? null : (!pairs[pendingIdx].src ? 'src' : 'dst');
+    pending === null ? null : (!pending.src ? 'src' : 'dst');
 
   const handlePoint = (side: 'src' | 'dst') => (relX: number, relY: number) => {
     setPairs(prev => {
       const idx = prev.findIndex(p => (side === 'src' ? !p.src : !p.dst));
       if (idx === -1) return prev;
-      const next = [...prev];
-      next[idx] = { ...next[idx], [side]: { x: relX, y: relY } };
-      return next;
+      return prev.map((p, i) => (i === idx ? { ...p, [side]: { x: relX, y: relY } } : p));
     });
   };
 
@@ -102,8 +101,8 @@ export function AlignmentDialog({ open, beforeUrl, afterUrl, beforeDims, afterDi
   const refSide    = afterIsMain ? 'src'       : 'dst';
   const refPoints  = afterIsMain ? srcPoints   : dstPoints;
 
-  const nextPairLabel = pendingIdx !== -1
-    ? `Place point ${pairs[pendingIdx].id} on ${pendingSide === 'src' ? 'Before' : 'After'}`
+  const nextPairLabel = pending !== null
+    ? `Place point ${pending.id} on ${pendingSide === 'src' ? 'Before' : 'After'}`
     : 'All pairs placed';
 
   return (
@@ -179,7 +178,7 @@ export function AlignmentDialog({ open, beforeUrl, afterUrl, beforeDims, afterDi
             {!showPreview && (
               pendingSide !== null ? (
                 <Alert severity="info" sx={{ py: 0.5, px: 1.5 }}>
-                  Click <strong>{mainLabel}</strong> to place point {pairs[pendingIdx]?.id}
+                  Click <strong>{mainLabel}</strong> to place point {pending?.id}
                 </Alert>
               ) : (
                 <Alert severity="success" sx={{ py: 0.5, px: 1.5 }}>

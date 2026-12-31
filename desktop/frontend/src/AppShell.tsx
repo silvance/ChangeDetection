@@ -1,4 +1,4 @@
-import { ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import Box from '@mui/material/Box';
 import Drawer from '@mui/material/Drawer';
 import List from '@mui/material/List';
@@ -11,6 +11,7 @@ import FolderRoundedIcon from '@mui/icons-material/FolderRounded';
 import BoltRoundedIcon from '@mui/icons-material/BoltRounded';
 import SettingsRoundedIcon from '@mui/icons-material/SettingsRounded';
 import ShieldIcon from '@mui/icons-material/Shield';
+import { api } from './api/v1';
 
 export type Route =
   | { kind: 'cases' }
@@ -47,6 +48,23 @@ export function AppShell({ route, onNavigate, children }: AppShellProps) {
       ? 'cases'
       : route.kind;
 
+  // The running server is the only source of truth for its version.
+  const [version, setVersion] = useState<string | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    api
+      .info()
+      .then((i) => {
+        if (!cancelled) setVersion(i.version);
+      })
+      .catch(() => {
+        // Purely cosmetic; the pages surface real connection errors.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
   return (
     <Box sx={{ display: 'flex', minHeight: '100vh' }}>
       <Drawer
@@ -70,7 +88,7 @@ export function AppShell({ route, onNavigate, children }: AppShellProps) {
               PIXELSENTINEL
             </Typography>
             <Typography variant="caption" color="text.secondary">
-              v0.1.0
+              {version ? `v${version}` : '\u00a0'}
             </Typography>
           </Box>
         </Box>

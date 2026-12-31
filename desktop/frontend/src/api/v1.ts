@@ -106,12 +106,17 @@ export interface TrustedSigner {
 
 const base = '/api/v1';
 
+// IDs are server-generated UUIDs today, but a scan ID can also come out of
+// a phone's manifest, so every path segment is encoded rather than trusted
+// to be URL-safe.
+const seg = encodeURIComponent;
+
 async function request<T>(
   path: string,
   init?: RequestInit & { json?: unknown },
 ): Promise<T> {
   const headers = new Headers(init?.headers ?? {});
-  let body: BodyInit | undefined = init?.body;
+  let body = init?.body;
   if (init?.json !== undefined) {
     headers.set('Content-Type', 'application/json');
     body = JSON.stringify(init.json);
@@ -143,33 +148,33 @@ export const api = {
       json: { name, notes: notes ?? '' },
     }),
 
-  getCase: (caseId: string) => request<Case>(`/cases/${caseId}`),
+  getCase: (caseId: string) => request<Case>(`/cases/${seg(caseId)}`),
 
   deleteCase: (caseId: string) =>
-    request<void>(`/cases/${caseId}`, { method: 'DELETE' }),
+    request<void>(`/cases/${seg(caseId)}`, { method: 'DELETE' }),
 
   listScans: (caseId: string) =>
-    request<{ scans: Scan[] }>(`/cases/${caseId}/scans`).then((r) => r.scans),
+    request<{ scans: Scan[] }>(`/cases/${seg(caseId)}/scans`).then((r) => r.scans),
 
   getLedger: (caseId: string) =>
-    request<{ ledger: LedgerEntry[] }>(`/cases/${caseId}/ledger`).then((r) => r.ledger),
+    request<{ ledger: LedgerEntry[] }>(`/cases/${seg(caseId)}/ledger`).then((r) => r.ledger),
 
   getScan: (caseId: string, scanId: string) =>
-    request<Scan>(`/cases/${caseId}/scans/${scanId}`),
+    request<Scan>(`/cases/${seg(caseId)}/scans/${seg(scanId)}`),
 
   patchScan: (caseId: string, scanId: string, patch: ScanPatch) =>
-    request<Scan>(`/cases/${caseId}/scans/${scanId}`, {
+    request<Scan>(`/cases/${seg(caseId)}/scans/${seg(scanId)}`, {
       method: 'PATCH',
       json: patch,
     }),
 
   deleteScan: (caseId: string, scanId: string) =>
-    request<void>(`/cases/${caseId}/scans/${scanId}`, { method: 'DELETE' }),
+    request<void>(`/cases/${seg(caseId)}/scans/${seg(scanId)}`, { method: 'DELETE' }),
 
   // Returns a URL the browser can <img src=...> directly. Loopback bypass
   // means we don't need to authorise this either.
   scanFileUrl: (caseId: string, scanId: string, name: string) =>
-    `${base}/cases/${caseId}/scans/${scanId}/files/${encodeURIComponent(name)}`,
+    `${base}/cases/${seg(caseId)}/scans/${seg(scanId)}/files/${seg(name)}`,
 
   // Trusted-producer allow-list. The desktop UI uses this to render
   // "trusted" vs "unknown" badges on signed scans.
@@ -183,7 +188,7 @@ export const api = {
     }),
 
   removeTrust: (fingerprint: string) =>
-    request<void>(`/trust/fingerprints/${encodeURIComponent(fingerprint)}`, {
+    request<void>(`/trust/fingerprints/${seg(fingerprint)}`, {
       method: 'DELETE',
     }),
 };
